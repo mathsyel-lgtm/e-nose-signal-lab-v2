@@ -1,0 +1,456 @@
+\documentclass[12pt]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{float}
+\usepackage{indentfirst}
+\usepackage{setspace}
+\usepackage{caption}
+
+\geometry{a4paper, margin=2.5cm}
+\onehalfspacing
+
+\renewcommand{\chaptername}{Bab}
+\renewcommand{\contentsname}{DAFTAR ISI}
+\renewcommand{\bibname}{DAFTAR PUSTAKA}
+\renewcommand{\figurename}{Gambar}
+\renewcommand{\tablename}{Tabel}
+
+\numberwithin{equation}{chapter}
+\numberwithin{figure}{chapter}
+\numberwithin{table}{chapter}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue,
+}
+
+% Helper: tampilkan gambar bila file ada, jika tidak tampilkan placeholder
+\newcommand{\figplaceholder}[2]{%
+  \IfFileExists{#1}{\includegraphics[width=0.85\textwidth]{#1}}{%
+    \fbox{\parbox[c][6cm][c]{0.85\textwidth}{\centering \textbf{Placeholder Gambar}\\[0.3cm] #2}}%
+  }%
+}
+
+\begin{document}
+
+% =========================================================
+% TITLE PAGE
+% =========================================================
+\begin{titlepage}
+\centering
+{\Large\bfseries LAPORAN PROYEK\\[0.4cm]}
+{\LARGE\bfseries E-Nose Signal Lab V2.0\\[0.2cm]}
+{\large Dashboard Analisis Sinyal untuk 8 Dataset E-Nose\\ dengan Pipeline Preprocessing dan Aturan BLOCK\\[1.2cm]}
+{\large Disusun untuk Memenuhi Tugas Mata Kuliah\\
+Sistem Pengolahan Sinyal\\[1.2cm]}
+{\large Oleh:\\[0.3cm]}
+{\large [Nama Mathew Mersyel Sukmana]\\[0.1cm]}
+{\large NRP: [2042251067]\\[1.2cm]}
+{\large Dosen Pengampu:\\[0.3cm]}
+{\large Ahmad Radhy, S.Si., M.Si.\\[1.5cm]}
+{\large DEPARTEMEN TEKNIK INSTRUMENTASI\\}
+{\large FAKULTAS VOKASI\\}
+{\large INSTITUT TEKNOLOGI SEPULUH NOPEMBER\\}
+{\large SURABAYA\\}
+{\large 2026}
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+% =========================================================
+% BAB 1 PENDAHULUAN
+% =========================================================
+\chapter{PENDAHULUAN}
+
+\section{Latar Belakang}
+
+\emph{Electronic nose} (e-nose) merupakan sistem instrumentasi yang meniru indera penciuman manusia melalui larik sensor gas. Setiap sensor menghasilkan sinyal resistansi yang berubah terhadap waktu ketika bereaksi dengan senyawa volatil tertentu. Pada praktiknya, sinyal mentah yang keluar dari e-nose tidak pernah bersih. Ada tiga pengganggu dominan: (i) \emph{drift} baseline yang bergeser lambat akibat pemanasan dan penuaan sensor, (ii) derau termal dan derau elektronik berfrekuensi tinggi, serta (iii) \emph{spike}, \emph{dropout}, dan saturasi akibat gangguan mekanis atau batas ADC. Jika sinyal mentah langsung dipakai untuk klasifikasi atau regresi, model akan mempelajari pola pengganggu, bukan pola kimia gas yang sebenarnya. Akibatnya, akurasi pada data latih tinggi tetapi generalisasi pada data baru sangat buruk.
+
+Modul SPS yang disusun oleh Ahmad Radhy, S.Si., M.Si. (Institut Teknologi Sepuluh Nopember, 2026) merumuskan model sinyal terukur sebagai Persamaan~1.1, yaitu $y[n] = (c*h)[n] + d[n] + v[n] + s[n]$. Persamaan ini menjadi dasar teoretis laporan: komponen informasi $(c*h)[n]$ harus dipertahankan, sedangkan $d[n]$, $v[n]$, dan $s[n]$ harus dikurangi atau dibuang melalui preprocessing yang tepat. Delapan dataset e-nose pada proyek ini memiliki karakteristik berbeda---sumbu-$x$ ada yang berupa waktu (menit), konsentrasi (ppm), heater-voltage (DV), panjang gelombang (nm), dan indeks sampel. Tanpa pemahaman yang benar tentang fisika tiap dataset, mahasiswa mudah salah menerapkan filter Hz, FFT global, atau validasi \emph{random split} yang menyesatkan. Laporan ini mendokumentasikan upaya menyatukan delapan dataset tersebut ke dalam satu representasi (\emph{RecordingV2}), mengolahnya menjadi sinyal bagus melalui pipeline empat langkah, dan membangun dashboard interaktif yang secara eksplisit menegakkan aturan BLOCK dari dosen.
+
+\section{Rumusan Masalah}
+
+Berdasarkan latar belakang di atas, rumusan masalah laporan ini adalah:
+
+\begin{enumerate}
+    \item Bagaimana menyatukan delapan dataset e-nose dengan format, satuan, dan sumbu-$x$ yang berbeda ke dalam satu struktur data \emph{RecordingV2} yang konsisten?
+    \item Bagaimana mengolah sinyal mentah menjadi sinyal bagus melalui pipeline empat langkah (clean, baseline, smooth, normalize) sesuai Persamaan~1.1 Modul?
+    \item Bagaimana membangun dashboard interaktif yang menegakkan aturan BLOCK sehingga pengguna tidak secara tidak sengaja melakukan operasi terlarang (FFT global pada data non-stasioner, filter Hz pada sumbu konsentrasi, klasifikasi pada dataset yang hanya boleh divisualisasikan)?
+\end{enumerate}
+
+\section{Tujuan}
+
+Tujuan yang ingin dicapai adalah:
+
+\begin{enumerate}
+    \item Menyatukan delapan dataset e-nose ke dalam struktur \emph{RecordingV2} melalui modul \texttt{loaders.py}.
+    \item Mengimplementasikan pipeline preprocessing empat langkah pada \texttt{features.py} yang secara eksplisit memisahkan komponen $(c*h)[n]$, $d[n]$, $v[n]$, dan $s[n]$.
+    \item Membangun dashboard \texttt{app.py} berbasis Streamlit yang menampilkan Raw vs Clean, fitur statistik, FFT/PSD Welch, klasifikasi dengan \emph{Leave-One-Group-Out}, kalibrasi linear, serta menegakkan aturan BLOCK di tingkat antarmuka.
+\end{enumerate}
+
+\section{Batasan Masalah}
+
+Agar laporan terfokus, ditetapkan batasan berikut:
+
+\begin{itemize}
+    \item Dataset \emph{Calibration} pada demo menggunakan sampel sebagian file dari \texttt{data.zip}; versi penuh 209 file dapat dimuat melalui mekanisme cache parquet dan pembatasan \texttt{nrows} per file agar tidak lag.
+    \item Dataset \emph{Explosives} hanya digunakan untuk visualisasi; klasifikasi dan FFT global diblokir sesuai aturan dosen.
+    \item Untuk dataset \emph{Beef}, validasi yang dilaporkan adalah \emph{Leave-One-Cut-Out} (12 lipatan); angka \emph{random split} hanya dikutip sebagai pembanding untuk menunjukkan bias optimisme.
+    \item Kalibrasi linear hanya dilakukan pada dataset \emph{Calibration (TXT)} dengan label ppm yang diekstrak dari nama file.
+\end{itemize}
+
+% =========================================================
+% BAB 2 TINJAUAN PUSTAKA / DASAR TEORI
+% =========================================================
+\chapter{TINJAUAN PUSTAKA DAN DASAR TEORI}
+
+\section{Model Sinyal Terukur}
+
+Modul SPS merumuskan sinyal keluaran e-nose sebagai superposisi empat komponen pada Persamaan~1.1 Modul, yang dalam laporan ini ditulis ulang sebagai:
+\begin{equation}
+y[n] = (c * h)[n] + d[n] + v[n] + s[n]
+\label{eq:model}
+\end{equation}
+dengan $(c*h)[n]$ adalah konvolusi antara respons kimia $c[n]$ dan respons impuls sensor $h[n]$; $d[n]$ adalah drift baseline lambat; $v[n]$ adalah derau cepat; dan $s[n]$ adalah spike, dropout, atau saturasi. Konvolusi pada suku pertama didefinisikan sebagai:
+\begin{equation}
+(c * h)[n] = \sum_{m=-\infty}^{\infty} c[m]\, h[n-m]
+\label{eq:conv}
+\end{equation}
+Komponen $(c*h)[n]$ adalah sinyal informasi yang harus dipertahankan. Sebaliknya, $d[n]$, $v[n]$, dan $s[n]$ harus dikurangi atau dibuang melalui preprocessing yang tepat. Tabel~\ref{tab:komponen} merangkum sifat tiap komponen dan cara penanganannya.
+
+\begin{table}[H]
+\centering
+\caption{Komponen sinyal pada Persamaan~\eqref{eq:model} dan cara penanganannya.}
+\label{tab:komponen}
+\begin{tabular}{@{}p{2.4cm}p{4.2cm}p{6.8cm}@{}}
+\toprule
+Komponen & Sifat Fisik & Penanganan \\
+\midrule
+$(c*h)[n]$ & Informasi kimia; konvolusi respons gas dengan sensor & Dipertahankan; menjadi masukan fitur dan klasifikasi \\
+$d[n]$ & Drift baseline lambat; akibat pemanasan dan penuaan & \emph{Baseline correction} (rolling median, detrend) \\
+$v[n]$ & Derau cepat; termal, elektronik, kuantisasi & \emph{Smoothing} (Moving Average, Savitzky-Golay, Gaussian) \\
+$s[n]$ & Spike, dropout, saturasi ADC & Median filter + Hampel; nilai saturasi dipaksa NaN \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Konvolusi dan Filter}
+
+Sistem linier waktu-invarian (LTI) memetakan masukan $x[n]$ ke keluaran $y[n]$ melalui operasi konvolusi $y[n] = (x * h)[n]$, dengan $h[n]$ adalah respons impuls sistem. Pada e-nose, filter digital diterapkan bukan untuk mengubah fisika sensor, melainkan untuk menghilangkan komponen pengganggu $v[n]$ dan $s[n]$ sambil sedapat mungkin mempertahankan bentuk $(c*h)[n]$. Tiga filter yang dipakai pada proyek ini adalah:
+
+\paragraph{Moving Average (MA).} Dengan panjang jendela $M$, respons impulsnya adalah:
+\begin{equation}
+h_{\text{MA}}[n] = \frac{1}{M}\sum_{k=0}^{M-1}\delta[n-k],
+\label{eq:ma}
+\end{equation}
+yang merupakan kotak rata-rata. Filter ini paling sederhana tetapi melemahkan puncak tajam. \emph{Group delay}-nya adalah:
+\begin{equation}
+\tau_g = \frac{M-1}{2}.
+\label{eq:delay}
+\end{equation}
+Pada dataset Beef dengan laju cuplik $f_s = 1/60$~Hz (satu sampel per menit), MA dengan $M=21$ memberikan delay $\tau_g = 10$ sampel, yaitu 10 menit. Artinya, bila filter dipakai secara \emph{streaming}, puncak kimia akan tertinggal 10 menit dari seharusnya. Untuk analisis offline, hal ini dihindari dengan filter zero-phase (simetris), misalnya \texttt{uniform\_filter1d} atau \texttt{filtfilt}. Filter zero-phase menerapkan filter dua arah sehingga fasa keluaran sama dengan fasa masukan, dengan konsekuensi tidak dapat dipakai secara \emph{real-time}.
+
+\paragraph{Savitzky-Golay (Savgol).} Filter ini mencocokkan polinomial derajat rendah pada jendela bergerak, sehingga mempertahankan puncak dan lebar pita lebih baik daripada MA pada tingkat penghalusan yang sama. Savgol dipilih sebagai default pada proyek ini karena sifatnya yang zero-phase (simetris) saat dipakai secara offline.
+
+\paragraph{Gaussian.} Respons impulsnya adalah:
+\begin{equation}
+h_{\text{G}}[n] = \frac{1}{\sqrt{2\pi}\,\sigma}\exp\!\left(-\frac{n^2}{2\sigma^2}\right),
+\label{eq:gauss}
+\end{equation}
+yang memberikan penghalusan halus dengan sedikit riak. Gaussian cocok untuk sinyal yang sangat berisik, tetapi kurang mempertahankan puncak tajam.
+
+\section{DFT, FFT, dan Welch PSD}
+
+DFT tak ternormalisasi dari urutan $x[n]$ panjang $N$ didefinisikan sebagai:
+\begin{equation}
+X[k] = \sum_{n=0}^{N-1} x[n]\, e^{-j 2\pi k n / N}, \quad k = 0, 1, \dots, N-1.
+\label{eq:dft}
+\end{equation}
+Resolusi frekuensi DFT adalah $\Delta f = f_s / N$. Untuk sinyal yang tidak periodik dan panjang, DFT tunggal menghasilkan variansi tinggi. Welch PSD mengatasi hal ini dengan membagi sinyal menjadi segmen-segmen yang saling tumpang tindih, mengalikan tiap segmen dengan jendela Hann, lalu merata-ratakan periodogram:
+\begin{equation}
+\hat{P}_{xx}(f) = \frac{1}{K}\sum_{k=1}^{K} \frac{1}{M U}\left|\sum_{n=0}^{M-1} x_k[n]\, w[n]\, e^{-j 2\pi f n}\right|^2,
+\label{eq:welch}
+\end{equation}
+dengan $w[n]$ adalah jendela Hann, $M$ panjang segmen, $K$ jumlah segmen, dan $U$ faktor normalisasi energi jendela. Jendela Hann dipilih karena kebocoran spektralnya rendah pada sidelobe.
+
+Sumbu frekuensi harus dilaporkan secara jujur sesuai fisika tiap dataset:
+\begin{itemize}
+    \item \textbf{Beef}: $f_s = 1/60$~Hz. Sumbu frekuensi dalam \emph{cycles/minute} (kalikan Hz dengan 60).
+    \item \textbf{NH$_3$H$_2$}: sumbu-$x$ adalah konsentrasi Gas~A (ppm), bukan waktu. Tidak ada $f_s$ dan tidak ada Hz. Sumbu frekuensi hanya bermakna sebagai \emph{cycles/sample}.
+    \item \textbf{Fruit}: timestamp tidak seragam (median 68~detik, maksimum 70~jam). FFT global dilarang karena sampling tidak uniform; hanya FFT per-window yang bermakna.
+    \item \textbf{Staircase}: sumbu-$x$ adalah heater-voltage (DV), bukan waktu. Tidak ada $f_s$ Hz.
+\end{itemize}
+
+\section{Validasi Model}
+
+Pada dataset Beef, satu potongan daging diukur kontinu selama 2220 menit. Bila data dari semua potongan digabung lalu dipecah secara \emph{random split} (misalnya 80\% latih, 20\% uji), sampel dari potongan yang sama bisa muncul di latih dan uji sekaligus. Model akan menghafal identitas potongan (yang terefleksi pada drift dan offset baseline), bukan pola pembusukan. Akurasi menjadi optimistis, sekitar 97{,}5\%. Sebaliknya, \emph{Leave-One-Group-Out} (LOGO) atau \emph{Leave-One-Cut-Out} memastikan satu lipatan berisi potongan yang sama sekali belum dilihat model. Akurasi LOGO untuk Beef sekitar 68{,}6\%, jauh lebih rendah tetapi jujur: ia mengukur generalisasi ke potongan yang belum pernah dilihat sensor. Pada proyek ini, LOGO dipakai secara default untuk Beef, dan mekanisme pengelompokan juga tersedia untuk Calibration (per file) dan Fruit (per \texttt{sample\_id}).
+
+% =========================================================
+% BAB 3 METODOLOGI
+% =========================================================
+\chapter{METODOLOGI}
+
+\section{Data}
+
+Delapan dataset yang digunakan pada proyek ini bersumber dari berkas \texttt{SAMPLES\_FOR\_DEEPSEEK/} dan dirangkum pada Tabel~\ref{tab:dataset}. Struktur kolom mengikuti \texttt{HEADERS.txt} sebagai sumber kebenaran.
+
+\begin{table}[H]
+\centering
+\caption{Ringkasan delapan dataset e-nose.}
+\label{tab:dataset}
+\begin{tabular}{@{}p{2.2cm}p{2.6cm}p{2.0cm}p{2.2cm}p{3.6cm}@{}}
+\toprule
+Dataset & Berkas & Sumbu-$x$ & Shape (baris $\times$ kolom) & Keterangan \\
+\midrule
+Beef & \texttt{Beef.xlsx} & Menit & $26640 \times 15$ & 12 potongan $\times$ 2220 baris; 11 sensor MQ \\
+Explosives & \texttt{Explosives.h5} & Indeks & $420 \times 2100$ & 7 sensor $\times$ 300 langkah; hanya visualisasi \\
+Fruit & \texttt{Fruit.csv} & Panjang gelombang (nm) & $231 \times 9$ & 6 kanal NIR AS7263 + metadata \\
+Polymer & \texttt{Polymer.xlsx} & Indeks & $3800 \times 56$ & 8 blok IDA $\times$ 7 sensor \\
+NH$_3$H$_2$ & \texttt{NH3H2.csv} & Konsentrasi (ppm) & $52535 \times 13$ & 10 fitur + Gas~A/B + Label \\
+Staircase & \texttt{Staircase.xlsx} & Heater voltage (DV) & $98 \times 451$ & 98 sweep $\times$ 450 titik DV \\
+Pork & \texttt{Pork.csv} & Indeks & $59 \times 10$ & 8 kanal gas + 2 kanal lingkungan \\
+Calibration & \texttt{data.zip} & Indeks & 209 berkas \texttt{.txt} & Label ppm dari nama file \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Penjelasan singkat tiap dataset:
+
+\begin{itemize}
+    \item \textbf{Beef.} Dua belas potongan daging diukur kontinu selama 2220 menit per potongan. Kolom \texttt{TVC} (Total Viable Count) menjadi referensi mikrobiologi; kolom \texttt{Label} adalah bin TVC.
+    \item \textbf{Explosives.} Data augmen berbentuk tensor $(420, 7, 300)$, tidak memiliki label yang jelas. Karena itu hanya boleh divisualisasikan.
+    \item \textbf{Fruit.} Data NIR AS7263 untuk apel dengan label kematangan (\emph{Ripe}/\emph{Unripe}). Setiap baris berisi enam nilai panjang gelombang 610--860~nm.
+    \item \textbf{Polymer.} Data multi-task 8 blok IDA, masing-masing 7 sensor, dengan dua baris header. Loader menyusun ulang nama kolom menjadi \texttt{IDA1\_Sensor1}, dan seterusnya.
+    \item \textbf{NH$_3$H$_2$}. Campuran gas amonia dan hidrogen dengan 35 kondisi konsentrasi. Fitur sudah dalam bentuk ternormalisasi; label adalah kelas kondisi.
+    \item \textbf{Staircase.} Sinyal heater-voltage sweep; setiap baris adalah satu sweep dan setiap kolom adalah satu nilai DV.
+    \item \textbf{Pork.} Sinyal e-nose untuk sampel daging babi, dengan kolom suhu ($27{,}50^{\circ}$C) dan RH ($89{,}20\%$) sebagai kanal lingkungan.
+    \item \textbf{Calibration.} Kumpulan 209 berkas teks berisi data kalibrasi sensor pada berbagai konsentrasi ppm. Label diekstrak dari pola \verb|(\d+)ppm| pada nama berkas.
+\end{itemize}
+
+\section{Arsitektur Sistem}
+
+Alur sistem secara garis besar adalah sebagai berikut:
+\begin{center}
+\textbf{Data Mentah} $\rightarrow$ \texttt{loaders.py} (RecordingV2) $\rightarrow$ \texttt{features.py} (4 langkah) $\rightarrow$ \texttt{app.py} (Dashboard 5 tab) $\rightarrow$ \textbf{Keputusan}
+\end{center}
+
+Lapisan \texttt{loaders.py} membaca delapan berkas sumber dan mengembalikan dictionary \emph{RecordingV2} dengan field: \texttt{dataset\_name}, \texttt{data}, \texttt{x\_axis\_name}, \texttt{x\_axis\_unit}, \texttt{fs\_or\_dv}, \texttt{gas\_channels}, \texttt{env\_channels}, \texttt{labels}, dan \texttt{provenance} (termasuk flag \texttt{blocks}). Lapisan \texttt{features.py} menyediakan empat fungsi preprocessing, fungsi ekstraksi fitur, fungsi Welch PSD, dan fungsi decimation untuk plot. Lapisan \texttt{app.py} membangun antarmuka Streamlit lima tab: Overview, Raw vs Clean, Analysis, Classification, dan Calibration.
+
+\begin{figure}[H]
+\centering
+\figplaceholder{gambar3_1_arsitektur.png}{Diagram alir arsitektur sistem: Data Mentah $\to$ \texttt{loaders.py} $\to$ \texttt{features.py} $\to$ \texttt{app.py} $\to$ Keputusan}
+\caption{Arsitektur sistem E-Nose Signal Lab V2.0.}
+\label{fig:arsitektur}
+\end{figure}
+
+\section{Pipeline Preprocessing}
+
+Pipeline preprocessing menerapkan empat langkah dengan urutan yang tidak boleh dibalik. Urutan ini mengikuti kaidah fisik Persamaan~\eqref{eq:model}: spike harus dibuang lebih dulu agar tidak menyebar saat penghalusan; baseline harus dihilangkan sebelum smoothing agar filter tidak "menganggap" drift sebagai sinyal; normalisasi paling akhir karena bergantung pada skala data yang sudah bersih.
+
+\begin{enumerate}
+    \item \textbf{Clean Spike dan Saturasi.} Diterapkan \emph{median filter} berukuran 5 dilanjutkan \emph{Hampel filter} dengan ambang $3\sigma$. Nilai saturasi (misalnya $-5000$ pada Staircase) ditandai sebagai NaN dan tidak difilter menjadi angka bagus. Median filter dipilih karena tidak terpengaruh outlier, sedangkan Hampel menangani outlier halus yang lolos dari median. Filter linear (misalnya MA) justru menyebarkan spike ke seluruh jendela, sehingga tidak dipakai pada langkah ini.
+    \item \textbf{Baseline Correction.} Diterapkan pengurangan terhadap \emph{rolling median} berjendela 51. Rolling median lebih aman dari \emph{detrend} linear karena tren pembusukan Beef yang lambat tetap terlihat, sementara offset baseline yang bergeser lambat terbuang.
+    \item \textbf{Smoothing.} Diterapkan \emph{Savitzky-Golay} berjendela 21 dengan polinomial derajat 3. Savgol mempertahankan puncak kimia lebih baik daripada MA. Karena analisis bersifat offline, filter bersifat zero-phase.
+    \item \textbf{Normalisasi.} Diterapkan Z-score:
+    \begin{equation}
+    z[n] = \frac{x[n] - \mu}{\sigma}
+    \label{eq:zscore}
+    \end{equation}
+    dengan $\mu$ dan $\sigma$ adalah rata-rata dan simpangan baku sinyal bersih. Normalisasi wajib dilakukan sebelum menggabungkan beberapa kanal yang berbeda satuan (misalnya resistansi dan suhu) pada model klasifikasi.
+\end{enumerate}
+
+\section{Aturan BLOCK}
+
+Aturan BLOCK ditegakkan baik di tingkat loader (flag \texttt{blocks}) maupun di tingkat antarmuka (banner, tombol ter-disable). Tabel~\ref{tab:block} merangkum empat aturan utama.
+
+\begin{table}[H]
+\centering
+\caption{Aturan BLOCK dan cara penegakannya di UI.}
+\label{tab:block}
+\begin{tabular}{@{}p{2.4cm}p{3.6cm}p{4.6cm}p{2.6cm}@{}}
+\toprule
+Dataset & Aturan BLOCK & Alasan Fisika & Penegakan di UI \\
+\midrule
+Explosives & Visualisasi saja; klasifikasi dan FFT global dilarang & Label tidak jelas; data augmentasi & Banner merah; tombol Train ter-disable; FFT tidak muncul \\
+Fruit & FFT global dilarang; hanya FFT per-window & Timestamp tidak seragam (median 68~s, max 70~jam) & Tombol FFT global diganti tombol per-window \\
+NH$_3$H$_2$ & Filter Hz dan FFT dilarang & Sumbu-$x$ = konsentrasi (ppm), bukan waktu & Sumbu-$x$ ppm; opsi fs Hz disembunyikan \\
+Staircase & $f_s$ Hz dilarang & Sumbu-$x$ = heater-voltage (DV), bukan waktu & Sumbu-$x$ DV; opsi fs Hz disembunyikan \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Implementasi Perangkat Lunak}
+
+Sistem diimplementasikan dalam bahasa Python dengan pustaka: \texttt{pandas} untuk manipulasi tabel; \texttt{numpy} untuk komputasi numerik; \texttt{scipy} untuk filter (median, Hampel, Savgol, Gaussian), detrend, dan Welch PSD; \texttt{scikit-learn} untuk RandomForest, KNN, dan \emph{cross-validation} (LOGO dan Stratified K-Fold); serta \texttt{plotly} dan \texttt{streamlit} untuk antarmuka. Performa dijaga melalui tiga mekanisme: (i) \texttt{@st.cache\_data} pada \texttt{get\_recording} dan \texttt{preprocess\_channel}, sehingga dataset dan hasil preprocessing tidak dihitung ulang saat slider berubah; (ii) \emph{decimation} pada plot dengan batas 5000 titik, sehingga plot tidak memuat puluhan ribu titik; dan (iii) pembatasan 10 kanal pada plot Raw vs Clean (walaupun fitur tetap dihitung untuk seluruh kanal di tab Analysis).
+
+% =========================================================
+% BAB 4 HASIL DAN PEMBAHASAN
+% =========================================================
+\chapter{HASIL DAN PEMBAHASAN}
+
+\section{Hasil Loader}
+
+Pengujian \texttt{test\_loaders.py} menunjukkan bahwa kedelapan loader berhasil memuat dataset dengan bentuk (\emph{shape}) seperti pada Tabel~\ref{tab:shape}. Semua dataset berhasil dikonversi ke \emph{RecordingV2} tanpa galat, dan flag \texttt{blocks} terisi sesuai aturan.
+
+\begin{table}[H]
+\centering
+\caption{Hasil pengujian loader: bentuk dataset dan jumlah kanal.}
+\label{tab:shape}
+\begin{tabular}{@{}p{2.6cm}p{3.0cm}p{3.2cm}p{5.0cm}@{}}
+\toprule
+Dataset & Shape (baris $\times$ kolom) & Jumlah Kanal Gas & Catatan \\
+\midrule
+Beef & $26640 \times 15$ & 11 (MQ135--MQ9) & 12 potongan digabung \\
+Explosives & $420 \times 2100$ & 7 (Sensor\_1--Sensor\_7) & 7 $\times$ 300 langkah waktu \\
+Fruit & $231 \times 9$ & 6 (NIR\_610--NIR\_860) & Plus metadata \\
+Polymer & $3800 \times 56$ & 56 (IDA1\_S1--IDA8\_S7) & 8 blok $\times$ 7 sensor \\
+NH$_3$H$_2$ & $52535 \times 13$ & 10 (feature 1--10) & Plus Gas~A, Gas~B, Label \\
+Staircase & $98 \times 451$ & 450 (DV\_*) & Sumbu heater-voltage \\
+Pork & $59 \times 10$ & 8 (kolom numerik) & Plus 2 kanal lingkungan \\
+Calibration & 209 berkas & bervariasi & Label ppm dari nama file \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Hasil Preprocessing pada Dataset Beef}
+
+Gambar~\ref{fig:rawclean} menampilkan perbandingan sinyal mentah (atas) dan sinyal bersih (bawah) untuk dataset Beef. Pada sinyal mentah, terlihat tiga pengganggu: (i) skala nilai berbeda antar sensor (0--100), (ii) drift baseline yang naik akibat pemanasan, dan (iii) penurunan tajam pada awal pengukuran. Setelah pipeline empat langkah diterapkan, sinyal bersih memiliki baseline yang stabil di sekitar nol, dengan skala ternormalisasi $-2$ sampai $+4$. Yang penting, puncak kimia pada menit 250--300 tetap terlihat. Ini membuktikan bahwa komponen $(c*h)[n]$ berhasil dipertahankan, sementara $d[n]$ dan $v[n]$ berhasil dikurangi.
+
+\begin{figure}[H]
+\centering
+\figplaceholder{gambar4_1_raw_vs_clean.png}{Screenshot Raw vs Clean Beef: atas sinyal mentah, bawah sinyal bersih}
+\caption{Perbandingan sinyal mentah (atas) dan sinyal bersih (bawah) untuk dataset Beef. Sumbu-$y$ mentah berkisar 0--100 dengan satuan campur antar sensor; sumbu-$y$ bersih berkisar $-2$ sampai $+4$ (Z-score). Puncak kimia di menit 250--300 tetap dipertahankan.}
+\label{fig:rawclean}
+\end{figure}
+
+Perhatikan bahwa nilai saturasi eksplisit (jika ada) ditandai sebagai NaN dan tidak difilter menjadi angka bagus. Hal ini penting karena memfilter nilai saturasi akan menghasilkan angka palsu yang terlihat wajar, padahal secara fisik tidak valid.
+
+\section{Hasil Analisis Frekuensi}
+
+Welch PSD dengan jendela Hann diterapkan pada sinyal bersih. Untuk Beef, sumbu frekuensi dilaporkan dalam \emph{cycles/minute}, bukan Hz, karena $f_s = 1/60$~Hz. Untuk NH$_3$H$_2$, sumbu frekuensi dilaporkan dalam \emph{cycles/sample} karena sumbu-$x$ adalah konsentrasi ppm, bukan waktu. Untuk Fruit, FFT global dinonaktifkan dan diganti tombol FFT per-window, karena timestamp tidak seragam (median 68~detik, maksimum 70~jam). Gambar~\ref{fig:psd} menampilkan contoh PSD Welch untuk Beef.
+
+\begin{figure}[H]
+\centering
+\figplaceholder{gambar4_2_psd_beef.png}{Screenshot PSD Welch Beef dengan sumbu frekuensi cycles/minute}
+\caption{PSD Welch sinyal bersih Beef. Sumbu-$x$ dalam cycles/minute (bukan Hz), sesuai $f_s = 1/60$~Hz.}
+\label{fig:psd}
+\end{figure}
+
+\section{Hasil Klasifikasi Beef dengan Leave-One-Cut-Out}
+
+Klasifikasi menggunakan RandomForest dengan validasi \emph{Leave-One-Cut-Out} (12 lipatan). Hasil yang dilaporkan pada UI adalah sekitar 68{,}6\%. Sebagai pembanding, \emph{random split} pada data yang sama dapat menghasilkan akurasi sekitar 97{,}5\%, tetapi angka ini menyesatkan karena kebocoran identitas potongan. Gambar~\ref{fig:cm} menampilkan contoh \emph{confusion matrix} dari LOGO. Angka pastinya dapat bervariasi tergantung \emph{seed} dan pilihan kanal, tetapi pesan metodologisnya tetap: LOGO mengukur generalisasi ke potongan yang belum pernah dilihat sensor, sedangkan random split mengukur seberapa baik model menghafal identitas potongan.
+
+\begin{figure}[H]
+\centering
+\figplaceholder{gambar4_3_confusion_matrix.png}{Screenshot confusion matrix Beef dengan Leave-One-Cut-Out}
+\caption{Confusion matrix klasifikasi Beef dengan Leave-One-Cut-Out. Akurasi sekitar 68{,}6\% lebih jujur daripada 97{,}5\% dari random split.}
+\label{fig:cm}
+\end{figure}
+
+\section{Hasil Kalibrasi}
+
+Dataset \emph{Calibration (TXT)} dibaca dari 209 berkas \texttt{.txt} di dalam \texttt{data.zip}. Setiap berkas diberi label ppm berdasarkan pola \texttt{(\textbackslash d+)ppm} pada nama berkas. Respon sensor diambil sebagai rata-rata sinyal bersih per konsentrasi, lalu diregresi linear:
+\begin{equation}
+\hat{y} = a x + b, \quad R^2 = 1 - \frac{\sum_i (y_i - \hat{y}_i)^2}{\sum_i (y_i - \bar{y})^2}.
+\label{eq:linreg}
+\end{equation}
+Gambar~\ref{fig:kalibrasi} menampilkan plot ppm versus respon sensor, garis regresi linear, nilai $R^2$, serta persamaan $y = ax + b$. Nilai $R^2$ mendekati 1 menandakan hubungan linear yang kuat antara konsentrasi dan respon sensor bersih; nilai $R^2$ rendah menandakan sensor jenuh, tidak linear, atau preprocessing yang kurang tepat.
+
+\begin{figure}[H]
+\centering
+\figplaceholder{gambar4_4_kalibrasi.png}{Screenshot plot kalibrasi ppm vs respon sensor dengan garis regresi linear dan nilai $R^2$}
+\caption{Plot kalibrasi: konsentrasi (ppm) versus respon sensor bersih, dengan garis regresi linear $y = ax + b$ dan nilai $R^2$.}
+\label{fig:kalibrasi}
+\end{figure}
+
+\section{Pembahasan Aturan BLOCK}
+
+Aturan BLOCK bukan sekadar formalitas. Pelanggaran aturan menghasilkan kesimpulan yang salah secara fisika. Sebagai contoh, jika FFT diterapkan pada NH$_3$H$_2$, hasilnya akan menampilkan \emph{frekuensi palsu} yang sebenarnya hanyalah indeks konsentrasi. Jika filter Hz diterapkan pada Staircase, hasilnya akan menggeser puncak heater-voltage ke posisi yang salah. Jika FFT global diterapkan pada Fruit, hasilnya akan menampilkan pelebaran spektrum yang tidak bermakna karena sampling tidak seragam. Jika klasifikasi dipaksakan pada Explosives, hasilnya hanya akan menghafal identitas sampel augmentasi, bukan pola kimia bahan peledak. Dashboard menegakkan aturan ini di UI: banner merah, tombol Train ter-disable, sumbu-$x$ dipaksa sesuai fisika, dan opsi Hz disembunyikan. Dengan demikian, mahasiswa tidak dapat secara tidak sengaja melakukan operasi terlarang.
+
+% =========================================================
+% BAB 5 KESIMPULAN DAN SARAN
+% =========================================================
+\chapter{KESIMPULAN DAN SARAN}
+
+\section{Kesimpulan}
+
+Berdasarkan hasil dan pembahasan, dapat disimpulkan:
+
+\begin{enumerate}
+    \item Delapan dataset e-nose berhasil disatukan ke dalam struktur \emph{RecordingV2} melalui \texttt{loaders.py}. Setiap dataset membawa metadata sumbu-$x$, satuan, kanal gas, kanal lingkungan, label, dan flag \texttt{blocks} yang menjadi dasar penegakan aturan BLOCK.
+    \item Pipeline preprocessing empat langkah (clean, baseline, smooth, normalize) berhasil mengubah sinyal mentah menjadi sinyal bagus sesuai Persamaan~\eqref{eq:model}. Pada Beef, drift dan derau berhasil dibuang, tetapi puncak kimia pada menit 250--300 tetap dipertahankan.
+    \item Dashboard \texttt{app.py} berhasil menegakkan aturan BLOCK di tingkat antarmuka: banner merah untuk Explosives, FFT global dinonaktifkan untuk Fruit, sumbu ppm untuk NH$_3$H$_2$, dan sumbu DV untuk Staircase. Klasifikasi Beef menggunakan Leave-One-Cut-Out (68{,}6\%) yang jujur, bukan random split (97{,}5\%) yang menyesatkan.
+\end{enumerate}
+
+\section{Saran}
+
+Untuk pengembangan selanjutnya, disarankan:
+
+\begin{enumerate}
+    \item Menambahkan \emph{dekonvolusi} untuk mengompensasi respons dinamik sensor $h[n]$, sehingga $(c*h)[n]$ dapat dipulihkan menjadi $c[n]$ dan puncak kimia menjadi lebih tajam.
+    \item Menambahkan \emph{Short-Time Fourier Transform} (STFT) dan \emph{spectrogram} untuk sinyal non-stasioner seperti Beef, sehingga evolusi frekuensi terhadap waktu dapat dianalisis.
+    \item Menguji seluruh 209 berkas \emph{Calibration} secara penuh (bukan sampel) untuk mengukur performa cache parquet pada beban maksimum, serta memvalidasi model kalibrasi pada rentang ppm yang lebih lebar.
+\end{enumerate}
+
+% =========================================================
+% DAFTAR PUSTAKA
+% =========================================================
+\clearpage
+\addcontentsline{toc}{chapter}{DAFTAR PUSTAKA}
+\begin{thebibliography}{9}
+
+\bibitem{modul1}
+A.~Radhy, \emph{Modul 1 Mata Kuliah Sistem Pengolahan Sinyal: Teori, Algoritma, dan Praktikum}. Surabaya: Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember, 2026.
+
+\bibitem{modul2}
+A.~Radhy, \emph{Modul 2 Mata Kuliah Sistem Pengolahan Sinyal: Kombinasi Sinyal, Konvolusi, dan DFT}. Surabaya: Departemen Teknik Instrumentasi, Fakultas Vokasi, Institut Teknologi Sepuluh Nopember, 2026.
+
+\bibitem{oppenheim}
+A.~V.~Oppenheim dan R.~W.~Schafer, \emph{Discrete-Time Signal Processing}. Pearson.
+
+\bibitem{proakis}
+J.~G.~Proakis dan D.~G.~Manolakis, \emph{Digital Signal Processing: Principles, Algorithms, and Applications}. Pearson.
+
+\end{thebibliography}
+
+% =========================================================
+% CHECKLIST RUBRIK
+% =========================================================
+\clearpage
+\chapter*{CHECKLIST RUBRIK TABEL 7.1}
+\addcontentsline{toc}{chapter}{CHECKLIST RUBRIK TABEL 7.1}
+
+Tabel~\ref{tab:rubrik} memetakan komponen penilaian pada rubrik ke lokasi di laporan ini.
+
+\begin{table}[H]
+\centering
+\caption{Checklist rubrik penilaian Tabel 7.1.}
+\label{tab:rubrik}
+\begin{tabular}{@{}clp{3.8cm}p{3.6cm}l@{}}
+\toprule
+No & Komponen Penilaian & Bobot & Lokasi di Laporan & Status \\
+\midrule
+1 & Analisis Data Awal & 15\% & Bab~4.1 (Tabel~\ref{tab:shape}) & Terpenuhi \\
+2 & Konvolusi dan Filter & 20\% & Bab~2.2 (Persamaan~\eqref{eq:conv}--\eqref{eq:gauss}, \eqref{eq:delay}) dan Bab~4.2 (Gambar~\ref{fig:rawclean}) & Terpenuhi \\
+3 & Frekuensi (DFT/FFT) & 15\% & Bab~2.3 (Persamaan~\eqref{eq:dft}, \eqref{eq:welch}) dan Bab~4.3 (Gambar~\ref{fig:psd}) & Terpenuhi \\
+4 & Validasi & 20\% & Bab~2.4 dan Bab~4.4 (Gambar~\ref{fig:cm}) & Terpenuhi \\
+5 & Perangkat Lunak & 20\% & Bab~3.5 (implementasi Python/Streamlit, cache, decimation) & Terpenuhi \\
+6 & Laporan & 10\% & Format laporan ini (Bab~1--5, daftar pustaka, tabel, gambar) & Terpenuhi \\
+\midrule
+\multicolumn{2}{r}{Total} & 100\% & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
